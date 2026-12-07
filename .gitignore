@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+/dist/
+/build/
+/.venv/
+*.zip
+*.epub
+*.log
+.env
+personal.ini
+forum_watches.json
+forum_watches_browser/
+Calibre Settings/
+Calibre Library/

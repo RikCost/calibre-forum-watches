@@ -1,0 +1,9 @@
+# Changelog
+
+## 1.6.0
+
+- First public release for calibre.
+- Checks one forum or all three and reports new threadmarks and watches.
+- Resumes incomplete checks and honors forum rate-limit delays.
+- Sends missing works, newly updated works, or existing library EPUBs to FanFicFare.
+- Adds a live activity log, an About dialog, and Russian and English interfaces selected by calibre language.
