@@ -175,7 +175,8 @@ class WatchesAction(InterfaceAction):
                 '<li><b>Скачать отсутствующие</b> — скачать произведения с метками, которых ещё нет в библиотеке.</li>'
                 '<li><b>Обновить книги из библиотеки</b> — проверить уже скачанные EPUB с трёх форумов, включая книги вне Watches.</li></ul>'
                 '<p>Журнал показывает ход проверки. Для входа плагин использует данные из раздела форума в '
-                '<code>personal.ini</code> FanFicFare. Войти вручную можно на вкладке «Вход на форумы».</p>',
+                '<code>personal.ini</code> FanFicFare. Войти вручную можно на вкладке «Вход на форумы».</p>'
+                '<p><a href="{repository}">Репозиторий на GitHub</a></p>',
                 '<p><b>Forum Watches {version}</b> checks watched threads on Questionable Questing, '
                 'SpaceBattles and Sufficient Velocity and sends works to FanFicFare.</p>'
                 '<ul><li><b>Check Watches</b> checks one forum or all three. '
@@ -185,8 +186,10 @@ class WatchesAction(InterfaceAction):
                 '<li><b>Download missing works</b> gets watched works with threadmarks that are missing from the library.</li>'
                 '<li><b>Update library books</b> checks existing EPUBs from the three forums, including books outside Watches.</li></ul>'
                 '<p>The log shows progress as the check runs. For automatic sign-in, the plugin uses credentials from the forum '
-                'section of FanFicFare’s <code>personal.ini</code>. Use the Forum sign-in tab to sign in manually.</p>',
+                'section of FanFicFare’s <code>personal.ini</code>. Use the Forum sign-in tab to sign in manually.</p>'
+                '<p><a href="{repository}">GitHub repository</a></p>',
                 version=version,
+                repository='https://github.com/RikCost/calibre-forum-watches',
             ),
             show=True,
             show_copy_button=False,

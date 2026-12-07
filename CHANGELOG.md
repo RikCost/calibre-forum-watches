@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.1
+
+- Link to the public GitHub repository from the About dialog in Russian and English.
+
 ## 1.6.0
 
 - First public release for calibre.
