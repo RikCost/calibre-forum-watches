@@ -6,7 +6,7 @@ function forumWatchesRetryAt(value, now = Date.now()) {
     return Number.isFinite(deadline) ? Math.max(now + 1000, Math.min(253402300799000, deadline)) : now + 15 * 60 * 1000;
 }
 
-function forumWatchesScan(host, checkpoint = {}, language = 'ru') {
+function forumWatchesScan(host, checkpoint = {}, language = 'ru', linksOnly = false) {
     const say = (russian, english) => language === 'ru' ? russian : english;
     const state = {
         message: say('Читаю Watches…', 'Reading Watches…'), account: '', rows: [], failures: [],
@@ -91,6 +91,7 @@ function forumWatchesScan(host, checkpoint = {}, language = 'ru') {
                 throw new Error(say('Не удалось распознать страницу Watched threads.', 'Could not recognize the Watched threads page.'));
             }
             for (const [id, row] of rows) all.set(id, row);
+            if (linksOnly) state.rows.push(...rows.values());
             state.message = say(
                 `Читаю Watches · страниц: ${seen.size}, тем: ${all.size}`,
                 `Reading Watches · pages: ${seen.size}, threads: ${all.size}`
@@ -173,6 +174,10 @@ function forumWatchesScan(host, checkpoint = {}, language = 'ru') {
 
     async function run() {
         const rows = await watched();
+        if (linksOnly) {
+            state.complete = true;
+            return;
+        }
         const checked = new Set(checkpoint.account === state.account ? checkpoint.checked || [] : []);
         state.resumedIds = Array.from(rows.keys()).filter(id => checked.has(id));
         let index = state.resumedIds.length;

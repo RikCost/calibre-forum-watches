@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0
+
+- Collect links from Watches pages without visiting individual threads.
+- Send collected links to FanFicFare before scanning threadmarks, with the existing library filter.
+
 ## 1.6.1
 
 - Link to the public GitHub repository from the About dialog in Russian and English.

@@ -21,10 +21,11 @@ Open **Watches** to see results and the live log. Use the arrow beside the toolb
 
 | Command | What it does |
 | --- | --- |
-| **Check Watches** | Checks one forum or all three. The first check records existing threadmarks. Subsequent checks show new threadmarks and newly watched works. |
+| **Collect links** | Reads only Watches pages for one forum or all three. Send links to FanFicFare as soon as the collection finishes. |
+| **Check threadmarks** | Checks one forum or all three. The first check records existing threadmarks. Subsequent checks show new threadmarks and newly watched works. |
 | **Resume check** | Continues unfinished checks for the selected forum or all forums. Progress is saved locally, including after a stop or HTTP 429. If the forum asks the plugin to wait, the log shows when it can resume. |
 | **Download updates** | Sends works with new threadmarks and newly watched works to FanFicFare. |
-| **Download missing works** | Sends watched works with threadmarks whose links are missing from the current library. |
+| **Download missing works** | For the selected forums, sends links missing from the current library, including threads whose threadmarks have yet to be checked. Review the list in FanFicFare if you also watch discussion threads. |
 | **Update library books** | Asks FanFicFare to update existing EPUBs whose identifiers point to one of the three forums, including works outside Watches. |
 | **About Forum Watches** | Opens a summary of the commands. |
 

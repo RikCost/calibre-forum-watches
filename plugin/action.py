@@ -30,6 +30,7 @@ FORUMS = {
 PREFS = JSONConfig('plugins/forum_watches')
 PREFS.defaults['forums'] = {}
 PREFS.defaults['pending'] = {}
+PREFS.defaults['links'] = {}
 WORLD = 1  # QWebEngineScript.ApplicationWorld
 
 
@@ -95,8 +96,26 @@ def save_run(previous, result):
     return {
         'account': result['account'],
         'time': datetime.now().astimezone().isoformat(),
+        'complete': bool(result.get('complete')) and not result['failures'],
         'rows': rows,
     }
+
+
+def visible_rows(metadata, links):
+    saved = metadata.get('rows', {})
+    collected = links.get('rows', {})
+    links_newer = links.get('time', '') >= metadata.get('time', '')
+    if metadata.get('account') != links.get('account') and 'rows' in links:
+        return (collected if links_newer else saved).values()
+    if not links_newer and metadata.get('complete'):
+        return saved.values()
+    rows = {} if links_newer and links.get('complete') else dict(saved)
+    rows.update({key: {**saved.get(key, {}), **row} for key, row in collected.items()})
+    return rows.values()
+
+
+def download_candidate(row):
+    return row.get('marks') is None or bool(row['marks'])
 
 
 class WatchesAction(InterfaceAction):
@@ -111,9 +130,12 @@ class WatchesAction(InterfaceAction):
         self.menu.setToolTipsVisible(True)
         self.qaction.setMenu(self.menu)
         self.check_menu = self.menu.addMenu(tr('Проверить Watches', 'Check Watches'))
+        self.links_menu = self.menu.addMenu(tr('Собрать ссылки Watches', 'Collect Watches links'))
         self.check_menu.addAction(tr('Все форумы', 'All forums'), partial(self.check_watches, None))
+        self.links_menu.addAction(tr('Все форумы', 'All forums'), partial(self.collect_watches, None))
         for host, label in FORUMS.items():
             self.check_menu.addAction(label, partial(self.check_watches, host))
+            self.links_menu.addAction(label, partial(self.collect_watches, host))
         self.resume_action = self.menu.addAction(tr('Продолжить проверку', 'Resume check'), self.resume_watches)
         self.menu.addSeparator()
         self.download_actions = {
@@ -141,11 +163,17 @@ class WatchesAction(InterfaceAction):
         window.activateWindow()
 
     def check_watches(self, host):
+        self.run_watches(host, links_only=False)
+
+    def collect_watches(self, host):
+        self.run_watches(host, links_only=True)
+
+    def run_watches(self, host, links_only):
         window = self.get_window()
         window.tabs.setCurrentWidget(window.results)
         window.forum_scope.setCurrentIndex(window.forum_scope.findData(host))
         self.open_watches()
-        window.check.click()
+        (window.collect if links_only else window.check).click()
 
     def resume_watches(self):
         window = self.get_window()
@@ -170,6 +198,7 @@ class WatchesAction(InterfaceAction):
                 'SpaceBattles и Sufficient Velocity и передаёт произведения в FanFicFare.</p>'
                 '<ul><li><b>Проверить Watches</b> — проверить один форум или все три. '
                 'Первая проверка запоминает метки глав, следующие показывают новые.</li>'
+                '<li><b>Собрать ссылки</b> — прочитать страницы Watches. Ссылки можно сразу передать в FanFicFare.</li>'
                 '<li><b>Продолжить проверку</b> — вернуться к оставшимся темам после остановки или ограничения форума.</li>'
                 '<li><b>Скачать новое</b> — передать в FanFicFare произведения с новыми метками и новые подписки.</li>'
                 '<li><b>Скачать отсутствующие</b> — скачать произведения с метками, которых ещё нет в библиотеке.</li>'
@@ -181,6 +210,7 @@ class WatchesAction(InterfaceAction):
                 'SpaceBattles and Sufficient Velocity and sends works to FanFicFare.</p>'
                 '<ul><li><b>Check Watches</b> checks one forum or all three. '
                 'The first check records existing threadmarks. Later checks show new ones.</li>'
+                '<li><b>Collect links</b> reads the Watches pages so links can be sent straight to FanFicFare.</li>'
                 '<li><b>Resume check</b> picks up the remaining threads after a stop or a forum rate limit.</li>'
                 '<li><b>Download updates</b> sends newly watched works and works with new threadmarks to FanFicFare.</li>'
                 '<li><b>Download missing works</b> gets watched works with threadmarks that are missing from the library.</li>'
@@ -198,6 +228,7 @@ class WatchesAction(InterfaceAction):
     def update_menu(self):
         window = self.get_window()
         self.check_menu.setEnabled(window.check.isEnabled())
+        self.links_menu.setEnabled(window.collect.isEnabled())
         self.resume_action.setEnabled(window.resume_button.isEnabled())
         for name, action in self.download_actions.items():
             action.setEnabled(getattr(window, name).isEnabled())
@@ -221,6 +252,8 @@ class WatchesWindow(QDialog):
         self.setWindowTitle('Forum Watches')
         self.resize(960, 660)
         self.storage = PREFS['forums']
+        self.links = PREFS['links']
+        self.links_only = False
         self.pending = PREFS['pending']
         self.queue = []
         self.run_hosts = ()
@@ -244,7 +277,8 @@ class WatchesWindow(QDialog):
         for host, label in FORUMS.items():
             self.forum_scope.addItem(label, host)
         buttons.addWidget(self.forum_scope)
-        self.check = self.add_button(buttons, tr('Проверить Watches', 'Check Watches'), self.start)
+        self.collect = self.add_button(buttons, tr('Собрать ссылки', 'Collect links'), self.collect_links)
+        self.check = self.add_button(buttons, tr('Проверить метки глав', 'Check threadmarks'), self.start)
         self.resume_button = self.add_button(buttons, tr('Продолжить проверку', 'Resume check'), self.resume)
         self.stop_button = self.add_button(buttons, tr('Остановить', 'Stop'), self.stop)
         buttons.addStretch()
@@ -254,8 +288,8 @@ class WatchesWindow(QDialog):
         self.changed = self.add_button(buttons, tr('Скачать новое', 'Download updates'), self.download_changed)
         self.missing = self.add_button(buttons, tr('Скачать отсутствующие', 'Download missing works'), self.download_missing)
         self.missing.setToolTip(tr(
-            'Найти в Watches произведения с метками глав, которых ещё нет в текущей библиотеке.',
-            'Find watched works with threadmarks that are missing from the current library.',
+            'Передать в FanFicFare отсутствующие в библиотеке ссылки, включая темы с ещё не проверенными метками.',
+            'Send missing links to FanFicFare, including threads whose threadmarks have yet to be checked.',
         ))
         self.library = self.add_button(buttons, tr('Обновить книги из библиотеки', 'Update library books'), self.update_library)
         buttons.addStretch()
@@ -352,13 +386,17 @@ class WatchesWindow(QDialog):
         host = self.forum_scope.currentData()
         return (host,) if host in FORUMS else tuple(FORUMS)
 
+    def collect_links(self):
+        if not self.current:
+            self.start_queue(self.selected_hosts(), continuing=False, links_only=True)
+
     def start(self):
         if self.current:
             return
         hosts = self.selected_hosts()
         now = time()
         for host in hosts:
-            if self.pending.get(host, {}).get('retry_at', 0) <= now:
+            if self.retry_at(host) <= now:
                 self.pending[host] = {}
         self.persist()
         self.start_queue(hosts, continuing=False)
@@ -368,7 +406,8 @@ class WatchesWindow(QDialog):
         if not self.current and hosts:
             self.start_queue(hosts, continuing=True)
 
-    def start_queue(self, hosts, continuing):
+    def start_queue(self, hosts, continuing, links_only=False):
+        self.links_only = links_only
         self.messages.clear()
         self.updated.clear()
         if not continuing:
@@ -376,6 +415,8 @@ class WatchesWindow(QDialog):
         self.run_hosts = tuple(hosts)
         label = ', '.join(FORUMS[host] for host in self.run_hosts)
         action = tr('Продолжаю проверку', 'Resuming check') if continuing else tr('Начинаю проверку', 'Starting check')
+        if links_only:
+            action = tr('Собираю ссылки Watches', 'Collecting Watches links')
         self.log(f'{action} · {label}.')
         self.queue = list(self.run_hosts)
         self.next_forum()
@@ -385,7 +426,7 @@ class WatchesWindow(QDialog):
         while self.queue:
             self.current = self.queue.pop(0)
             self.checkpoint = self.pending.get(self.current, {})
-            retry_at = self.checkpoint.get('retry_at', 0)
+            retry_at = self.retry_at(self.current)
             if retry_at <= time():
                 break
             self.log(tr(
@@ -398,7 +439,10 @@ class WatchesWindow(QDialog):
         self.update_buttons()
         if not self.current:
             self.render()
-            if any(host in self.pending for host in self.run_hosts):
+            if self.links_only:
+                self.log(tr('Сбор ссылок закончен. См. результат по каждому форуму выше.',
+                            'Link collection finished. See each forum’s result above.'))
+            elif any(host in self.pending for host in self.run_hosts):
                 self.log(tr(
                     'Проверка приостановлена. Используйте «Продолжить проверку», когда форумы будут доступны.',
                     'Check paused. Use Resume check when the forums are available.',
@@ -564,7 +608,9 @@ class WatchesWindow(QDialog):
         self.load_timeout.stop()
         self.phase = 'scanning'
         self.partial = {'account': '', 'rows': [], 'failures': []}
-        arguments = ','.join(json.dumps(value) for value in (self.current, self.checkpoint, interface_language()))
+        arguments = ','.join(json.dumps(value) for value in (
+            self.current, self.checkpoint, interface_language(), self.links_only,
+        ))
         self.page.runJavaScript(self.script + '\nforumWatchesScan(' + arguments + ');', WORLD)
         self.timer.start()
 
@@ -611,7 +657,11 @@ class WatchesWindow(QDialog):
         for event in report['events']:
             self.log(event)
         for row in report['rows']:
-            self.preview_row(host, compare_row(row, self.baseline, report['account'], self.partial.get('initial', False)))
+            if self.links_only:
+                known = self.baseline.get('rows', {}).get(row['id']) if self.baseline.get('account') == report['account'] else None
+                self.preview_row(host, {**(known or {}), **row})
+            else:
+                self.preview_row(host, compare_row(row, self.baseline, report['account'], self.partial.get('initial', False)))
         checked = len(self.partial.get('resumed_ids', ())) + len(self.partial['rows'])
         progress = tr('готово: {checked}, ошибок: {errors}', 'checked: {checked}, errors: {errors}',
                       checked=checked, errors=len(self.partial['failures']))
@@ -642,6 +692,8 @@ class WatchesWindow(QDialog):
         self.browser.setUrl(QUrl('about:blank'))
         self.render()
         self.status.setText(tr(
+            'Сбор остановлен. Полученные ссылки сохранены.', 'Link collection stopped. Collected links were saved.',
+        ) if self.links_only else tr(
             'Проверка остановлена. Нажмите «Продолжить проверку», чтобы проверить оставшиеся темы.',
             'Check stopped. Use Resume check to process the remaining threads.',
         ))
@@ -650,10 +702,14 @@ class WatchesWindow(QDialog):
     def retry_label(timestamp):
         return datetime.fromtimestamp(timestamp).strftime('%d.%m %H:%M:%S')
 
+    def retry_at(self, host):
+        return max(self.links.get(host, {}).get('retry_at', 0), self.pending.get(host, {}).get('retry_at', 0))
+
     def persist(self):
         with PREFS:
             PREFS['forums'] = self.storage
             PREFS['pending'] = self.pending
+            PREFS['links'] = self.links
 
     def save_before_exit(self):
         if self.current and self.partial:
@@ -661,6 +717,20 @@ class WatchesWindow(QDialog):
 
     def store_progress(self, report):
         host = self.current
+        if self.links_only:
+            previous = self.links.get(host, {})
+            saved = dict(previous)
+            if report['rows'] or report.get('complete'):
+                rows = previous.get('rows', {}) if previous.get('account') == report['account'] and not report.get('complete') else {}
+                saved.update(account=report['account'], time=datetime.now().astimezone().isoformat(),
+                             complete=report.get('complete', False),
+                             rows={**rows, **{row['id']: row for row in report['rows']}})
+            if report.get('retry_at'):
+                saved['retry_at'] = report['retry_at']
+            self.links[host] = saved
+            self.persist()
+            self.last_saved = monotonic()
+            return
         snapshot = save_run(self.baseline, report)
         if snapshot is not self.baseline:
             self.storage[host] = snapshot
@@ -691,12 +761,16 @@ class WatchesWindow(QDialog):
             error = error or report.get('error')
             self.store_progress(report)
             notes.extend(f'{row["title"]} — {row["error"]}' for row in report['failures'])
-            self.log(tr(
-                'За этот запуск проверено тем: {checked}, с метками: {marked}, ошибок: {errors}.',
-                'Threads checked this run: {checked}. With threadmarks: {marked}. Errors: {errors}.',
-                checked=len(report['rows']), marked=sum(bool(row['marks']) for row in report['rows']),
-                errors=len(report['failures']),
-            ))
+            if self.links_only:
+                self.log(tr('Собрано ссылок: {count}.', 'Links collected: {count}.',
+                            count=len({row['id'] for row in report['rows']})))
+            else:
+                self.log(tr(
+                    'За этот запуск проверено тем: {checked}, с метками: {marked}, ошибок: {errors}.',
+                    'Threads checked this run: {checked}. With threadmarks: {marked}. Errors: {errors}.',
+                    checked=len(report['rows']), marked=sum(bool(row['marks']) for row in report['rows']),
+                    errors=len(report['failures']),
+                ))
         if error:
             notes.insert(0, error)
             self.log(error)
@@ -706,7 +780,8 @@ class WatchesWindow(QDialog):
                 'You can resume this forum after {time}.',
                 time=self.retry_label(report['retry_at']),
             ))
-        self.messages[host] = notes
+        if not self.links_only:
+            self.messages[host] = notes
         self.next_forum()
 
     def render(self):
@@ -716,16 +791,15 @@ class WatchesWindow(QDialog):
         self.row_slots = {}
         last_checks = []
         for host, label in FORUMS.items():
-            saved = self.storage.get(host)
-            if not saved:
-                continue
-            timestamp = datetime.fromisoformat(saved['time']).astimezone()
-            last_checks.append(f'{label} {timestamp:%d.%m %H:%M}')
-            for row in saved['rows'].values():
+            saved = self.storage.get(host, {})
+            if saved:
+                timestamp = datetime.fromisoformat(saved['time']).astimezone()
+                last_checks.append(f'{label} {timestamp:%d.%m %H:%M}')
+            for row in visible_rows(saved, self.links.get(host, {})):
                 self.rows.append({**row, 'host': host})
         self.rows.sort(key=lambda row: (
             not self.has_change(row),
-            not bool(row['marks']), row['title'].casefold(),
+            not bool(row.get('marks')), row['title'].casefold(),
         ))
         self.table.setRowCount(len(self.rows))
         for index, row in enumerate(self.rows):
@@ -735,6 +809,8 @@ class WatchesWindow(QDialog):
         if self.pending:
             remaining = ', '.join(FORUMS[host] for host in FORUMS if host in self.pending)
             status = tr('Можно продолжить проверку · ', 'Resume available · ') + remaining
+        elif self.rows and (self.links_only or not last_checks):
+            status = tr('Ссылки готовы к передаче в FanFicFare.', 'Links are ready to send to FanFicFare.')
         elif last_checks:
             status = tr('Последняя проверка · ', 'Last check · ') + ' · '.join(last_checks)
         else:
@@ -762,11 +838,13 @@ class WatchesWindow(QDialog):
         change = ''
         if row.get('stale') or self.messages.get(row['host']) and row['host'] not in self.updated:
             change = tr('Проверка не завершена', 'Check incomplete')
-        elif row['added']:
+        elif row.get('added'):
             change = f'+{row["added"]}'
-        elif row['new']:
+        elif row.get('new'):
             change = tr('Новая подписка', 'Newly watched')
-        values = [row['title'], FORUMS[row['host']], str(len(row['marks'])), change]
+        marks = row.get('marks')
+        count = tr('Не проверены', 'Unchecked') if marks is None else str(len(marks))
+        values = [row['title'], FORUMS[row['host']], count, change]
         for column, value in enumerate(values):
             item = QTableWidgetItem(value)
             item.setToolTip(row['url'] if column == 0 else value)
@@ -779,12 +857,13 @@ class WatchesWindow(QDialog):
         return (
             not row.get('stale')
             and (row['host'] in self.updated or not self.messages.get(row['host']))
-            and bool(row['added'] or (row['new'] and row['marks']))
+            and bool(row.get('added') or (row.get('new') and row.get('marks')))
         )
 
     def update_buttons(self):
         scanning = self.current is not None
         self.forum_scope.setEnabled(not scanning)
+        self.collect.setEnabled(not scanning)
         self.check.setEnabled(not scanning)
         self.resume_button.setEnabled(not scanning and any(host in self.pending for host in self.selected_hosts()))
         self.stop_button.setEnabled(scanning)
@@ -792,7 +871,9 @@ class WatchesWindow(QDialog):
             button.setEnabled(not scanning)
         self.selected.setEnabled(not scanning and bool(self.selection()))
         self.changed.setEnabled(not scanning and any(map(self.has_change, self.rows)))
-        self.missing.setEnabled(not scanning and any(row['marks'] for row in self.rows))
+        self.missing.setEnabled(not scanning and any(
+            row['host'] in self.selected_hosts() and download_candidate(row) for row in self.rows
+        ))
         self.library.setEnabled(not scanning)
 
     def fanficfare(self):
@@ -834,11 +915,13 @@ class WatchesWindow(QDialog):
         action = self.fanficfare()
         if action is None:
             return
-        rows = [row for row in self.rows if row['marks'] and not action.do_id_search(row['url'])]
+        hosts = self.selected_hosts()
+        rows = [row for row in self.rows
+                if row['host'] in hosts and download_candidate(row) and not action.do_id_search(row['url'])]
         if not rows:
             info_dialog(self, 'Forum Watches', tr(
-                'Все произведения с метками глав уже есть в текущей библиотеке.',
-                'All watched works with threadmarks are already in the current library.',
+                'В выбранных форумах нет новых для библиотеки ссылок.',
+                'No links are missing from the library for the selected forums.',
             ), show=True)
             return
         from calibre_plugins.fanficfare_plugin.prefs import SKIP
